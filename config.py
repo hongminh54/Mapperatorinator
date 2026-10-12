@@ -68,6 +68,7 @@ class InferenceConfig:
     do_sample: bool = True  # Use sampling
     num_beams: int = 1  # Number of beams for beam search
     super_timing: bool = False  # Use super timing generator (slow but accurate timing)
+    force_single_bpm: bool = False  # Fit a single global BPM/offset from audio-model beat markers
     timer_num_beams: int = 2  # Number of beams for beam search
     timer_bpm_threshold: float = 0.7  # Threshold requirement for BPM change in timer, higher values will result in less BPM changes
     timer_cfg_scale: float = 1.0  # Scale of classifier-free guidance for timer

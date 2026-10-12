@@ -84,6 +84,42 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+## Single-BPM generation (CLI and Colab)
+
+Use `force_single_bpm=true` with `python inference.py` to fit one average BPM
+and offset from the model's audio beat predictions. For example:
+
+```sh
+python inference.py audio_path="song.mp3" output_path="output" force_single_bpm=true
+```
+
+The CLI default is `false`; the inference Colab checkbox defaults to `True`.
+The exported map has exactly one red timing point; green timing points for SV,
+volume and kiai remain. Both normal timing and `super_timing` are supported.
+The estimator handles duplicate markers, missing beats and isolated extra
+predictions, fits a robust global beat grid, and avoids rounding BPM when this
+would introduce full-song drift. Logs include BPM, offset and timing error.
+No manual BPM input is required. Too few valid predictions cause a clear error
+rather than silently substituting a default BPM.
+
+Songs with real tempo changes cannot stay perfectly aligned to one constant
+BPM; high fitting error produces a warning but does not add redlines. TIMING
+reference context is fitted to one grid too (in that case evidence comes from
+the reference map, not a fresh audio prediction). GD/NO_HS reference contexts
+and `add_to_beatmap=true` are rejected to protect existing object/slider timing.
+Disable this option to retain the original multi-BPM behavior.
+
+When running a modified Colab notebook, ensure its setup cell clones your fork
+and the branch containing this feature. The default upstream clone does not
+automatically include local changes. Restart/re-run setup after changing code.
+
+Run tests without downloading models (integration tests use installed project dependencies):
+
+```sh
+python -m unittest discover -s tests -p "test_single_bpm*.py"
+```
+
+
 ## Web GUI (Recommended)
 
 For a more user-friendly experience, consider using the Web UI. It provides a graphical interface to configure generation parameters, start the process, and monitor the output.

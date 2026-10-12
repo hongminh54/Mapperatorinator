@@ -13,6 +13,7 @@ from slider import TimingPoint, Beatmap
 
 from config import InferenceConfig
 from .slider_path import SliderPath
+from .single_bpm import fit_single_bpm
 from .timing_points_change import TimingPointsChange, sort_timing_points
 from ..dataset.data_utils import get_groups, Group, get_median_mpb, BEAT_TYPES
 from ..tokenizer import Event, EventType
@@ -129,6 +130,7 @@ class Postprocessor(object):
         }
 
         self.offset = args.offset
+        self.force_single_bpm = args.force_single_bpm
         self.beat_length = 60000 / args.bpm if args.bpm else 500
         self.timing_leniency = args.timing_leniency
         self.types_first = args.train.data.types_first
@@ -167,6 +169,8 @@ class Postprocessor(object):
         drumroll_start = None
         denden_start = None
 
+        if self.force_single_bpm and not timing:
+            raise ValueError("Single BPM requires timing estimated from audio; no valid timing was generated.")
         if timing is None:
             timing = [TimingPoint(
                 timedelta(milliseconds=self.offset), self.beat_length, 4, 2, -1, 100, None, False
@@ -719,13 +723,31 @@ class Postprocessor(object):
         markers: list[Postprocessor.Marker] = []
         step = 1 if self.types_first else -1
         for i, event in enumerate(events):
-            if event.type in BEAT_TYPES and i + step < len(events) and events[i + step].type == EventType.TIME_SHIFT:
+            if event.type in BEAT_TYPES and 0 <= i + step < len(events) and events[i + step].type == EventType.TIME_SHIFT:
                 markers.append(self.Marker(
                     int(events[i + step].value),
                     event.type == EventType.MEASURE,
                     event.type == EventType.TIMING_POINT,
                     0 if event.type == EventType.TIMING_POINT else 1
                 ))
+
+        if self.force_single_bpm:
+            fit = fit_single_bpm(
+                [m.time for m in markers if not m.is_redline],
+                [m.time for m in markers if m.is_measure],
+                self.timing_leniency,
+            )
+            self.logger.info(
+                "Single BPM: %.6f BPM, offset %.3f ms, %d markers, median/p95 error %.2f/%.2f ms",
+                60000 / fit.ms_per_beat, fit.offset, fit.marker_count, fit.median_error, fit.p95_error,
+            )
+            if fit.p95_error > self.timing_leniency:
+                self.logger.warning(
+                    "Audio timing does not closely fit a constant BPM (p95 error %.2f ms). "
+                    "The song may change tempo or the predicted beats may be noisy; keeping one redline as requested.",
+                    fit.p95_error,
+                )
+            return [TimingPoint(timedelta(milliseconds=fit.offset), fit.ms_per_beat, 4, 2, -1, 100, None, False)]
 
         if len(markers) == 0:
             return []

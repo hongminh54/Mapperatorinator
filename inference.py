@@ -24,6 +24,7 @@ from config import InferenceConfig
 from diffusion_pipeline import DiffisionPipeline
 from osuT5.osuT5.config import TrainConfig
 from osuT5.osuT5.dataset.data_utils import events_of_type, TIMING_TYPES, merge_events
+from osuT5.osuT5.dataset.osu_parser import OsuParser
 from osuT5.osuT5.inference import Preprocessor, Processor, Postprocessor, BeatmapConfig, GenerationConfig, \
     generation_config_from_beatmap, beatmap_config_from_beatmap, background_line
 from osuT5.osuT5.inference.server import InferenceClient
@@ -321,6 +322,7 @@ def get_tags_dict(args: DictConfig | InferenceConfig):
         do_sample=args.do_sample,
         num_beams=args.num_beams,
         super_timing=args.super_timing,
+        force_single_bpm=args.force_single_bpm,
         timer_num_beams=args.timer_num_beams,
         timer_bpm_threshold=args.timer_bpm_threshold,
         timer_cfg_scale=args.timer_cfg_scale,
@@ -468,6 +470,10 @@ def generate(
     logger = get_default_logger() if logger is None else logger.getChild(__name__)
 
     # Do some validation
+    if args.force_single_bpm and args.add_to_beatmap:
+        raise ValueError("force_single_bpm cannot be combined with add_to_beatmap: existing objects and sliders must retain their original timing.")
+    if args.force_single_bpm and any(t in args.in_context for t in [ContextType.GD, ContextType.NO_HS]):
+        raise ValueError("force_single_bpm does not support GD/NO_HS reference contexts; use NONE or TIMING instead.")
     if not Path(audio_path).exists() or not Path(audio_path).is_file():
         raise FileNotFoundError(f"Provided audio file path does not exist: {audio_path}")
     if beatmap_path:
@@ -520,6 +526,14 @@ def generate(
             args.train.data.add_timing and any(t in args.in_context for t in [ContextType.GD, ContextType.NO_HS])):
         # Exact timing is provided in the other beatmap, so we don't need to generate it
         timing = [tp for tp in Beatmap.from_path(Path(beatmap_path)).timing_points if tp.parent is None]
+        if args.force_single_bpm:
+            parser = OsuParser(args.train, tokenizer)
+            reference_events, _ = parser.parse_timing(timing, song_length=len(audio) / args.train.data.sample_rate * 1000)
+            timing = postprocessor.generate_timing(reference_events)
+            extra_in_context[ContextType.TIMING] = timing
+
+    if args.force_single_bpm and timing is None and not (ContextType.TIMING in args.output_type or args.train.data.add_timing):
+        raise ValueError("This model does not provide beat markers needed for force_single_bpm. Use a timing-capable model or TIMING reference context.")
 
     # Generate beatmap
     if len(output_type) > 0:
@@ -562,6 +576,11 @@ def generate(
 
     if args.add_to_beatmap:
         result = postprocessor.add_to_beatmap(result, beatmap_path)
+
+    if args.force_single_bpm:
+        redlines = [tp for tp in Beatmap.parse(result).timing_points if tp.parent is None]
+        if len(redlines) != 1 or not 0 < redlines[0].ms_per_beat < float('inf'):
+            raise ValueError("Single-BPM validation failed: output must contain exactly one finite positive redline.")
         if verbose:
             logger.info(f"Merged generated content with reference beatmap")
 
